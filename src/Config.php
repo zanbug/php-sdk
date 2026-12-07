@@ -12,6 +12,10 @@ class Config
     /** @var int */ public $timeout;
     /** @var float */ public $sampleRate;
     /** @var bool */ public $captureRequests;
+    /** @var bool Collect request logs locally and send them in batches (ZANBUG_REQUESTS_BUFFER). */ public $requestsBuffer;
+    /** @var int Rows per batch (ZANBUG_REQUESTS_BUFFER_SIZE). */ public $requestsBufferSize;
+    /** @var int A batch is closed after this many seconds even if not full (ZANBUG_REQUESTS_BUFFER_SECONDS). */ public $requestsBufferSeconds;
+    /** @var string|null Buffer directory (ZANBUG_REQUESTS_BUFFER_PATH); system temp dir by default. */ public $requestsBufferPath;
     /**
      * Universal "who did it" audit: emit ONE request-log row per authenticated,
      * state-changing web request (POST/PUT/PATCH/DELETE) carrying the resolved
@@ -68,6 +72,10 @@ class Config
         $this->timeout = isset($c['timeout']) ? (int) $c['timeout'] : 2;
         $this->sampleRate = isset($c['sample_rate']) ? (float) $c['sample_rate'] : 1.0;
         $this->captureRequests = isset($c['capture_requests']) ? (bool) $c['capture_requests'] : false;
+        $this->requestsBuffer = filter_var($this->setting($c, 'requests_buffer', false), FILTER_VALIDATE_BOOLEAN);
+        $this->requestsBufferSize = (int) $this->setting($c, 'requests_buffer_size', 100);
+        $this->requestsBufferSeconds = (int) $this->setting($c, 'requests_buffer_seconds', 30);
+        $this->requestsBufferPath = $this->setting($c, 'requests_buffer_path', null);
         // Universal audit ("who did it"): default ON so every project captures the
         // actor behind state-changing requests without any per-project env change.
         // Explicit config wins; otherwise ZANBUG_CAPTURE_AUDIT=false can opt out.
@@ -124,6 +132,17 @@ class Config
             }
             $this->autoUpdate = is_string($envAuto) && filter_var($envAuto, FILTER_VALIDATE_BOOLEAN);
         }
+    }
+
+    /** Explicit option first, then the ZANBUG_<KEY> environment variable, then the default. */
+    private function setting(array $c, $key, $default)
+    {
+        if (isset($c[$key]) && $c[$key] !== '') {
+            return $c[$key];
+        }
+        $env = getenv('ZANBUG_' . strtoupper($key));
+
+        return (is_string($env) && $env !== '') ? $env : $default;
     }
 
     public function isUsable()

@@ -10,6 +10,7 @@ use Zanbug\Sdk\Support\ExplainParser;
 use Zanbug\Sdk\Support\ContextCollector;
 use Zanbug\Sdk\Support\LaravelAuth;
 use Zanbug\Sdk\Support\LaravelRoute;
+use Zanbug\Sdk\Support\RequestBuffer;
 use Zanbug\Sdk\Support\YiiAuth;
 use Zanbug\Sdk\Support\RunTracker;
 use Zanbug\Sdk\Support\StacktraceBuilder;
@@ -44,6 +45,10 @@ class Client
     private $queue = array();
     /** @var array Buffered slow-query rows, batched into ONE POST at shutdown. */
     private $queries = array();
+    /** @var RequestBuffer|null */
+    private $requestBuffer = null;
+    /** @var bool A request batch closed during this request; send it at shutdown. */
+    private $drainRequests = false;
     /** @var bool Guard so only ONE shutdown function is ever registered per client. */
     private $shutdownRegistered = false;
     /** @var bool True once the shutdown flush has begun; later captures then send inline. */
@@ -671,7 +676,78 @@ class Client
         // Mark the request as logged so the audit shutdown does not add a
         // duplicate row for the same request.
         $this->requestLogged = true;
+        if ($this->config->requestsBuffer && $this->bufferRequest($data)) {
+            return;
+        }
         $this->emit($this->config->requestsUrl(), $data);
+    }
+
+    /** @return bool false → the row was not stored and must be sent directly. */
+    private function bufferRequest(array $data)
+    {
+        try {
+            if ($this->requestBuffer === null) {
+                $this->requestBuffer = new RequestBuffer(
+                    $this->config->apiKey . '|' . $this->config->host,
+                    $this->config->requestsBufferSize,
+                    $this->config->requestsBufferSeconds,
+                    $this->config->requestsBufferPath
+                );
+            }
+            if (!$this->requestBuffer->add($data)) {
+                return false;
+            }
+            if ($this->requestBuffer->due()) {
+                $this->drainRequests = true;
+                if ($this->config->sendOnShutdown && !$this->shutdownStarted) {
+                    $this->registerShutdownFlush();
+                } else {
+                    $this->drainRequestBuffer();
+                }
+            }
+
+            return true;
+        } catch (\Exception $e) {
+            return false;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    private function drainRequestBuffer()
+    {
+        if (!$this->drainRequests || $this->requestBuffer === null) {
+            return;
+        }
+        $this->drainRequests = false;
+        try {
+            $self = $this;
+            $this->requestBuffer->drain(function (array $rows) use ($self) {
+                return $self->postRequestBatch($rows);
+            });
+        } catch (\Exception $e) {
+            // non-fatal
+        } catch (\Throwable $e) {
+            // non-fatal
+        }
+    }
+
+    /**
+     * One POST with many request rows. Public only for the closure above.
+     *
+     * @return int HTTP status, 0 when not delivered.
+     */
+    public function postRequestBatch(array $rows)
+    {
+        $url = $this->config->requestsUrl();
+        $payload = array('requests' => $rows);
+        if (method_exists($this->transport, 'post')) {
+            return (int) $this->transport->post($url, $this->config->apiKey, $payload);
+        }
+        // A custom transport without post(): nothing to retry on.
+        $this->transport->send($url, $this->config->apiKey, $payload);
+
+        return 202;
     }
 
     /**
@@ -1328,6 +1404,7 @@ class Client
         foreach ($items as $item) {
             $this->sendOne($item['url'], $item['payload']);
         }
+        $this->drainRequestBuffer();
 
         // Slow-query rows go out as ONE batched POST (server caps at 50 rows).
         $rows = $this->queries;

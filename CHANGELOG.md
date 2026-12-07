@@ -1,5 +1,9 @@
 # Changelog — zanbug/php-sdk
 
+## 2.0.7
+
+- Optional request-log batching: `ZANBUG_REQUESTS_BUFFER=true` writes per-request logs to a local file and sends them in one POST (`ZANBUG_REQUESTS_BUFFER_SIZE`, `_SECONDS`, `_PATH`). Off by default.
+
 ## 2.0.6 — 2026-11-17
 
 - Manual (`libs/`) auto-update **`/tmp` ayrı fayl sistemində olan serverdə** işləyir: yeni `src/` `sys_get_temp_dir()`-dən `rename()` ilə köçürülürdü, qovluq üçün cross-device rename uğursuz olurdu və yeniləmə hər dəfə "could not move the new src/ into place; old version restored" ilə geri qaytarılırdı (tmpfs, ayrı mount, PrivateTmp). İndi `rename()` alınmasa kopyala + sil ehtiyat yolu işləyir; kopya yarımçıq qalarsa heç nə qalmır. Adapterlər (`libs/zanbug-laravel` …) üçün də eyni.

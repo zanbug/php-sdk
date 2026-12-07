@@ -90,6 +90,10 @@ require APPPATH . '../libs/zanbug-php-sdk/autoload.php';
 | `timeout` | `3` | Transport timeout (s) |
 | `sample_rate` | `1.0` | 0–1 fraction of events to send |
 | `capture_requests` | `false` | Push per-request performance logs |
+| `requests_buffer` | `false` | Collect request logs locally and send them in batches (`ZANBUG_REQUESTS_BUFFER`) |
+| `requests_buffer_size` | `100` | Rows per batch, max 500 (`ZANBUG_REQUESTS_BUFFER_SIZE`) |
+| `requests_buffer_seconds` | `30` | Send a partly filled batch after this many seconds (`ZANBUG_REQUESTS_BUFFER_SECONDS`) |
+| `requests_buffer_path` | system temp dir | Where the buffer files live (`ZANBUG_REQUESTS_BUFFER_PATH`) |
 | `capture_logs` | `false` | Forward `Zanbug::recordLog()` records (Log::error+, caught-and-logged) as events |
 | `log_level` | `error` | Minimum PSR level forwarded when `capture_logs` is on |
 | `capture_queries` | `true` | Slow-query (performance) monitoring master switch |

@@ -49,14 +49,24 @@ class StreamTransport implements Transport
 
     public function send($url, $apiKey, array $payload)
     {
+        $this->post($url, $apiKey, $payload);
+    }
+
+    /**
+     * Like send(), but reports the HTTP status (0 = not delivered).
+     *
+     * @return int
+     */
+    public function post($url, $apiKey, array $payload)
+    {
         try {
             $body = json_encode($payload, Compat::jsonFlags());
             if ($body === false) {
-                return;
+                return 0;
             }
 
             if (!$this->breaker($url)->allow()) {
-                return; // Zanbug is down — skip instantly
+                return 0; // Zanbug is down — skip instantly
             }
 
             $headers = "Content-Type: application/json\r\n"
@@ -81,11 +91,16 @@ class StreamTransport implements Transport
             $http_response_header = null;
             $res = @file_get_contents($url, false, $context);
             $this->record($res, $http_response_header);
+            if ($res !== false && isset($http_response_header[0]) && preg_match('#\s(\d{3})\b#', $http_response_header[0], $m)) {
+                return (int) $m[1];
+            }
         } catch (\Exception $e) {
             // non-fatal
         } catch (\Throwable $e) {
             // non-fatal
         }
+
+        return 0;
     }
 
     public static function isAvailable()

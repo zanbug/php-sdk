@@ -44,15 +44,26 @@ class CurlTransport implements Transport
 
     public function send($url, $apiKey, array $payload)
     {
+        $this->post($url, $apiKey, $payload);
+    }
+
+    /**
+     * Like send(), but reports the HTTP status (0 = not delivered). The request
+     * buffer needs it to know whether a batch may be deleted.
+     *
+     * @return int
+     */
+    public function post($url, $apiKey, array $payload)
+    {
         // Fire-and-forget: the client app must never break or hang because of Zanbug.
         try {
             $body = json_encode($payload, Compat::jsonFlags());
             if ($body === false) {
-                return;
+                return 0;
             }
 
             if (!$this->breaker($url)->allow()) {
-                return; // Zanbug is down — skip instantly, never hold a worker
+                return 0; // Zanbug is down — skip instantly, never hold a worker
             }
 
             $ch = curl_init($url);
@@ -71,12 +82,17 @@ class CurlTransport implements Transport
             ));
             $result = curl_exec($ch);
             $this->record($ch, $result);
+            $status = $result === false ? 0 : (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
             Compat::closeCurl($ch);
+
+            return $status;
         } catch (\Exception $e) {
             // Swallow — telemetry must be non-fatal.
         } catch (\Throwable $e) {
             // PHP 7+ engine errors — also non-fatal.
         }
+
+        return 0;
     }
 
     public function fetch($url, $apiKey)
