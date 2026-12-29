@@ -49,7 +49,7 @@ class Updater
             }
             $data = $transport->fetch($url, $config->apiKey);
             $latest = (is_array($data) && isset($data['latest']['php'])) ? trim((string) $data['latest']['php']) : '';
-            if ($latest === '' || !preg_match('/^\d+\.\d+\.\d+/', $latest)) {
+            if (!self::isVersion($latest)) {
                 $out['error'] = 'could not read the latest version from ' . $config->host;
 
                 return $out;
@@ -689,8 +689,22 @@ class Updater
         return array('PATH' => is_string($path) && $path !== '' ? $path : '/usr/local/bin:/usr/bin:/bin');
     }
 
+    /** Strict X.Y.Z — the version is concatenated into URLs and shell args. */
+    public static function isVersion($version)
+    {
+        return is_string($version) && preg_match('/^\d{1,5}\.\d{1,5}\.\d{1,5}$/D', $version) === 1;
+    }
+
     private static function releaseUrl($repo, $version)
     {
+        // Fixed whitelist of our own repos + strict version: a hostile or
+        // compromised /api/ingest/latest answer must not be able to point the
+        // download at another GitHub repo (e.g. "9.9.9/../../../evil/repo").
+        $allowed = array('php-sdk', 'laravel', 'symfony', 'codeigniter', 'yii2');
+        if (!in_array($repo, $allowed, true) || !self::isVersion($version)) {
+            throw new \RuntimeException('refusing to build a release URL for ' . $repo . ' ' . $version);
+        }
+
         return 'https://github.com/zanbug/' . $repo . '/archive/refs/tags/v' . $version
             . (self::archiveKind() === 'zip' ? '.zip' : '.tar.gz');
     }

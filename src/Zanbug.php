@@ -220,11 +220,24 @@ class Zanbug
             return;
         }
         self::$client->setQueryRunner(function ($sql, array $bindings, $returnRows = false) use ($pdo) {
-            $inTransaction = false;
+            $mode = null;
             try {
-                $inTransaction = $pdo->beginTransaction();
+                if ($pdo->inTransaction()) {
+                    $mode = null;   // never touch (or commit) the app's own open transaction
+                } else {
+                    $driver = (string) $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+                    $mode = \Zanbug\Sdk\Support\QueryTester::openReadOnly($driver, function ($statement) use ($pdo) {
+                        if (@$pdo->exec($statement) === false) {
+                            throw new \RuntimeException('statement failed');
+                        }
+                    }, function () use ($pdo) {
+                        if (!$pdo->beginTransaction()) {
+                            throw new \RuntimeException('begin failed');
+                        }
+                    });
+                }
             } catch (\Exception $e) {
-                $inTransaction = false;   // e.g. DDL-implicit-commit engines
+                $mode = null;   // e.g. DDL-implicit-commit engines
             }
             try {
                 $stmt = $pdo->prepare($sql);
@@ -247,9 +260,13 @@ class Zanbug
             } catch (\Throwable $e) {
                 throw $e;
             } finally {
-                if ($inTransaction) {
+                if ($mode !== null) {
                     try {
-                        $pdo->rollBack();
+                        if ($mode === 'raw') {
+                            @$pdo->exec('ROLLBACK');
+                        } else {
+                            $pdo->rollBack();
+                        }
                     } catch (\Exception $e) {
                         // Nothing was written anyway; a failed rollback is not fatal.
                     }

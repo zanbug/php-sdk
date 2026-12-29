@@ -8,6 +8,18 @@ namespace Zanbug\Sdk\Support;
  */
 class ContextCollector
 {
+    /**
+     * Matched case-insensitively as SUBSTRINGS of the key (`user_password`,
+     * `X-Auth-Token`, `accessToken` …) — the same list and rule as the JS SDK
+     * (js/core/src/redact.ts DEFAULT_REDACT_KEYS). Always applied; the
+     * configured `redact` keys are added on top. `-` in a key counts as `_`,
+     * so the X-Api-Key header matches `api_key`.
+     */
+    const DEFAULT_REDACT_KEYS = 'password,passwd,pwd,secret,token,access_token,refresh_token,api_key,apikey,authorization,auth,cookie,set-cookie,session,csrf,xsrf,card,card_number,cardnumber,cvv,cvc,pin,ssn,iban';
+
+    /** Header-only extras: our own ingest key headers. */
+    const HEADER_REDACT_KEYS = 'zanbug_key,bugban_key,x_api_key,proxy_authorization';
+
     /** @var array */
     private $redact;
 
@@ -54,16 +66,17 @@ class ContextCollector
 
         $data = array(
             'method' => isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : null,
-            'url' => $this->currentUrl(),
+            'url' => self::redactUrl($this->currentUrl(), $this->redact),
             'path' => $path !== false ? $path : null,
             'query' => $this->redactArray(isset($_GET) ? $_GET : array()),
             'body' => $body,
-            'headers' => $this->redactArray(is_array($headers) ? $headers : array()),
+            'headers' => self::redactArrayWith(is_array($headers) ? $headers : array(),
+                array_merge($this->redact, explode(',', self::HEADER_REDACT_KEYS))),
             'cookies' => self::redactCookies($this->redactArray(isset($_COOKIE) ? $_COOKIE : array()), function_exists('session_name') ? session_name() : null),
             'ip' => $this->clientIp(),
             'content_type' => $contentType,
             'user_agent' => isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : null,
-            'referer' => isset($_SERVER['HTTP_REFERER']) ? $_SERVER['HTTP_REFERER'] : null,
+            'referer' => isset($_SERVER['HTTP_REFERER']) ? self::redactUrl($_SERVER['HTTP_REFERER'], $this->redact) : null,
             'protocol' => isset($_SERVER['SERVER_PROTOCOL']) ? $_SERVER['SERVER_PROTOCOL'] : null,
             'host' => isset($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] : null,
         );
@@ -314,18 +327,109 @@ class ContextCollector
 
     public function redactArray(array $data)
     {
-        $keys = array_map('strtolower', $this->redact);
+        return self::redactArrayWith($data, $this->redact);
+    }
+
+    /**
+     * Deep redaction by key name (case-insensitive substring, see
+     * DEFAULT_REDACT_KEYS). Depth-limited like the JS SDK.
+     *
+     * @param array $data
+     * @param array $extra additional key fragments
+     * @param int   $depth
+     * @return array
+     */
+    public static function redactArrayWith(array $data, array $extra = array(), $depth = 0)
+    {
         $out = array();
         foreach ($data as $k => $v) {
-            if (in_array(strtolower((string) $k), $keys, true)) {
+            if (self::isSensitiveKey($k, $extra)) {
                 $out[$k] = '[REDACTED]';
             } elseif (is_array($v)) {
-                $out[$k] = $this->redactArray($v);
+                $out[$k] = $depth >= 8 ? '[TRUNCATED]' : self::redactArrayWith($v, $extra, $depth + 1);
             } else {
                 $out[$k] = $v;
             }
         }
 
         return $out;
+    }
+
+    /**
+     * @param string|int $key
+     * @param array      $extra
+     * @return bool
+     */
+    public static function isSensitiveKey($key, array $extra = array())
+    {
+        if (is_int($key)) {
+            return false;   // list index, not a name
+        }
+        $k = strtolower((string) $key);
+        if ($k === '') {
+            return false;
+        }
+        $alt = str_replace('-', '_', $k);
+        foreach (array_merge(explode(',', self::DEFAULT_REDACT_KEYS), $extra) as $s) {
+            if (!is_scalar($s)) {
+                continue;
+            }
+            $s = strtolower((string) $s);
+            if ($s === '') {
+                continue;
+            }
+            if (strpos($k, $s) !== false || strpos($alt, str_replace('-', '_', $s)) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Strip credentials out of a URL: `user:pass@` and query parameters named
+     * like secrets (`?token=…`). String surgery like the JS SDK, so the marker
+     * stays readable. On any failure the query is dropped rather than leaked.
+     *
+     * @param string|null $url
+     * @param array       $extra
+     * @return string|null
+     */
+    public static function redactUrl($url, array $extra = array())
+    {
+        if ($url === null || $url === '') {
+            return $url;
+        }
+        $url = (string) $url;
+        $out = preg_replace('~^([a-z][a-z0-9+.\-]*://)[^/?#@]*@~i', '$1', $url);
+        if (!is_string($out)) {
+            $q = strpos($url, '?');
+
+            return $q === false ? $url : substr($url, 0, $q);
+        }
+        $start = strpos($out, '?');
+        if ($start === false) {
+            return $out;
+        }
+        $hash = strpos($out, '#', $start);
+        $end = $hash === false ? strlen($out) : $hash;
+        $query = (string) substr($out, $start + 1, $end - $start - 1);
+        if ($query === '') {
+            return $out;
+        }
+        $pairs = explode('&', $query);
+        foreach ($pairs as $i => $pair) {
+            $eq = strpos($pair, '=');
+            if ($eq === false || $eq === 0) {
+                continue;
+            }
+            $rawKey = substr($pair, 0, $eq);
+            $key = urldecode($rawKey);
+            if (self::isSensitiveKey($key, $extra)) {
+                $pairs[$i] = $rawKey . '=[REDACTED]';
+            }
+        }
+
+        return substr($out, 0, $start) . '?' . implode('&', $pairs) . substr($out, $end);
     }
 }
