@@ -1,5 +1,12 @@
 # Changelog — zanbug/php-sdk
 
+## 2.0.8 — 2026-12-29
+
+Security hardening:
+- Auto-update accepts only a plain `X.Y.Z` version and only zanbug repositories, so a tampered "latest" answer can no longer point the download at another GitHub repo.
+- Query test: stricter read-only check (no `pg_*`/`lo_*`/`dblink*`, `setval`/`nextval`, row locks, `INTO OUTFILE`, MySQL `#` comments), runs in a read-only transaction with a 30 s statement timeout, and sends back only the error class and SQLSTATE instead of the database's error text.
+- Redaction matches sensitive keys by substring (same list as the JS SDK), also in URL/referer query strings and in `Authorization`, `Cookie`, `X-Api-Key` and `X-Zanbug-Key` headers.
+
 ## 2.0.7
 
 - Optional request-log batching: `ZANBUG_REQUESTS_BUFFER=true` writes per-request logs to a local file and sends them in one POST (`ZANBUG_REQUESTS_BUFFER_SIZE`, `_SECONDS`, `_PATH`). Off by default.
